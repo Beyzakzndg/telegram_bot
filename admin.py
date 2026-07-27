@@ -61,12 +61,12 @@ async def _check_bot_permissions(
     settings: Settings,
 ) -> tuple[bool, str]:
     """Botun gruptaki temel yönetici izinlerini doğrular."""
-    if settings.group_id == 0:
-        return False, "GROUP_ID yapılandırılmamış."
+    if settings.target_group_id == 0:
+        return False, "TARGET_GROUP_ID yapılandırılmamış."
     try:
         bot_user = await context.bot.get_me()
         member = await context.bot.get_chat_member(
-            chat_id=settings.group_id,
+            chat_id=settings.target_group_id,
             user_id=bot_user.id,
         )
         if member.status != ChatMember.ADMINISTRATOR:
@@ -204,7 +204,7 @@ async def _approve_application(
         invite_expires_at = approved_at + timedelta(hours=24)
         provisional_end = calculate_membership_end(approved_at, settings)
         invite = await context.bot.create_chat_invite_link(
-            chat_id=settings.group_id,
+            chat_id=settings.target_group_id,
             name=f"Başvuru-{user_id}",
             expire_date=invite_expires_at,
             member_limit=1,
@@ -263,7 +263,7 @@ async def _approve_application(
     except (Forbidden, BadRequest, TelegramError) as exc:
         logger.exception(
             "Davet bağlantısı oluşturulamadı | group_id=%s user_id=%s",
-            settings.group_id,
+            settings.target_group_id,
             user_id,
         )
         await database.set_application_status(user_id, "pending", utc_now())
@@ -281,7 +281,7 @@ async def _approve_application(
         if invite_link_value is not None:
             try:
                 await context.bot.revoke_chat_invite_link(
-                    chat_id=settings.group_id,
+                    chat_id=settings.target_group_id,
                     invite_link=invite_link_value,
                 )
             except TelegramError:
@@ -419,7 +419,7 @@ async def remove_member_command(
 
         removed, detail = await remove_user_from_group(
             context.bot,
-            settings.group_id,
+            settings.target_group_id,
             user_id,
         )
         if not removed:

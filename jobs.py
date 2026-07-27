@@ -48,8 +48,8 @@ async def check_expired_members(
     """Süresi dolan üyeleri çıkarır ve iki tarafı bilgilendirir."""
     try:
         settings, database = _dependencies(context)
-        if settings.group_id == 0:
-            logger.error("Süre kontrolü atlandı: GROUP_ID yapılandırılmamış.")
+        if settings.target_group_id == 0:
+            logger.error("Süre kontrolü atlandı: TARGET_GROUP_ID yapılandırılmamış.")
             return
 
         now = utc_now()
@@ -68,7 +68,7 @@ async def check_expired_members(
             user_id = int(member["user_id"])
             removed, detail = await remove_user_from_group(
                 context.bot,
-                settings.group_id,
+                settings.target_group_id,
                 user_id,
             )
             if not removed:

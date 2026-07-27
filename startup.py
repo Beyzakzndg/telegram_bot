@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import logging
+from typing import Final
 
 from telegram import Bot, ChatMember
-from telegram.error import InvalidToken, NetworkError, TelegramError
+from telegram.error import (
+    BadRequest,
+    Forbidden,
+    InvalidToken,
+    NetworkError,
+    TelegramError,
+)
 
 from config import Settings
 from database import Database
 from utils import LOGGER_NAME
 
 logger = logging.getLogger(LOGGER_NAME)
+
+# GEÇİCİ: Gerçek grup ID'si /grupid ile öğrenildikten ve TARGET_GROUP_ID
+# güncellendikten sonra bunu False yaparak sıkı başlangıç doğrulamasına dön.
+ALLOW_UNREACHABLE_TARGET_GROUP: Final[bool] = True
 
 
 class StartupValidationError(RuntimeError):
@@ -46,14 +57,35 @@ async def validate_startup(
 
     try:
         member = await bot.get_chat_member(
-            chat_id=settings.group_id,
+            chat_id=settings.target_group_id,
             user_id=bot_user.id,
         )
-    except TelegramError as exc:
+    except (BadRequest, Forbidden) as exc:
+        if ALLOW_UNREACHABLE_TARGET_GROUP:
+            logger.warning(
+                "GEÇİCİ: Hedef gruba erişilemedi; polling devam edecek | "
+                "target_group_id=%s telegram_error=%s",
+                settings.target_group_id,
+                exc,
+            )
+            return
         raise StartupValidationError(
-            "Bot hedef gruba erişemiyor. GROUP_ID değerini ve botun gruba "
+            "Bot hedef gruba erişemiyor. TARGET_GROUP_ID değerini ve botun gruba "
             "ekli olduğunu kontrol et. "
             f"Telegram ayrıntısı: {exc}"
+        ) from exc
+    except InvalidToken as exc:
+        raise StartupValidationError(
+            "BOT_TOKEN geçersiz. .env dosyasındaki tokenı kontrol et."
+        ) from exc
+    except NetworkError as exc:
+        raise StartupValidationError(
+            "Hedef grup kontrolü sırasında Telegram API'ye bağlanılamadı. "
+            "Sunucunun internet ve DNS bağlantısını kontrol et."
+        ) from exc
+    except TelegramError as exc:
+        raise StartupValidationError(
+            f"Hedef grup Telegram API kontrolü başarısız: {exc}"
         ) from exc
 
     if member.status != ChatMember.ADMINISTRATOR:

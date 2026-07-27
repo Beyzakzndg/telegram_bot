@@ -55,7 +55,7 @@ class Settings:
 
     bot_token: str
     admin_id: int
-    group_id: int
+    target_group_id: int
     membership_days: int
     test_minutes: int
     database_path: Path
@@ -117,10 +117,22 @@ class Settings:
         except Exception as exc:
             raise ConfigurationError(f"TIMEZONE geçersiz: {timezone_name}") from exc
 
+        target_group_id_raw = os.getenv("TARGET_GROUP_ID")
+        if target_group_id_raw is None or not target_group_id_raw.strip():
+            raise ConfigurationError("TARGET_GROUP_ID .env dosyasında tanımlanmalıdır.")
+        try:
+            TARGET_GROUP_ID = int(target_group_id_raw)
+        except ValueError as exc:
+            raise ConfigurationError(
+                "TARGET_GROUP_ID geçerli bir tam sayı olmalıdır."
+            ) from exc
+        if TARGET_GROUP_ID == 0:
+            raise ConfigurationError("TARGET_GROUP_ID sıfır olamaz.")
+
         return cls(
             bot_token=bot_token,
             admin_id=_read_int("ADMIN_ID", minimum=1),
-            group_id=_read_int("GROUP_ID", nonzero=True),
+            target_group_id=TARGET_GROUP_ID,
             membership_days=membership_days,
             test_minutes=test_minutes,
             database_path=_read_path("DATABASE_PATH", "data/members.db"),

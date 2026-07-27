@@ -207,6 +207,32 @@ async def id_command(
         logger.exception("/id komutu işlenirken hata oluştu.")
 
 
+async def groupid_command(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Grup adını, Telegram kimliğini ve sohbet türünü gösterir."""
+    del context
+    try:
+        if update.message is None or update.effective_chat is None:
+            return
+
+        chat = update.effective_chat
+        if chat.type not in {"group", "supergroup"}:
+            await update.message.reply_text(
+                "Bu komutu grup içinde kullanmalısınız."
+            )
+            return
+
+        await update.message.reply_text(
+            f"Grup adı: {chat.title}\n"
+            f"Chat ID: {chat.id}\n"
+            f"Tür: {chat.type}"
+        )
+    except Exception:
+        logger.exception("/grupid komutu işlenirken hata oluştu.")
+
+
 async def track_group_membership(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -216,7 +242,7 @@ async def track_group_membership(
         if update.chat_member is None:
             return
         settings, database = _dependencies(context)
-        if update.chat_member.chat.id != settings.group_id:
+        if update.chat_member.chat.id != settings.target_group_id:
             return
 
         was_member = _is_chat_member(update.chat_member.old_chat_member)

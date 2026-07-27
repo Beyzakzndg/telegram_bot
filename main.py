@@ -32,6 +32,7 @@ from database import Database
 from handlers import (
     FULL_NAME,
     cancel,
+    groupid_command,
     id_command,
     receive_full_name,
     start,
@@ -64,6 +65,7 @@ async def post_init(application: Application) -> None:
             [
                 BotCommand("start", "Başvuru başlat"),
                 BotCommand("id", "Telegram kimliklerini göster"),
+                BotCommand("grupid", "Grup kimliğini göster"),
                 BotCommand("liste", "Aktif üyeleri listele"),
                 BotCommand("uzat", "Üyeliği gün olarak uzat"),
                 BotCommand("kaldir", "Kullanıcıyı gruptan çıkar"),
@@ -90,8 +92,9 @@ async def post_init(application: Application) -> None:
         )
         await write_health_status(settings.healthcheck_path, "healthy")
         logger.info(
-            "Bot başlatıldı | group_id=%s membership_duration=%s check_interval=%ss",
-            settings.group_id,
+            "Bot başlatıldı | target_group_id=%s membership_duration=%s "
+            "check_interval=%ss",
+            settings.target_group_id,
             settings.membership_duration_text(),
             settings.expiration_check_seconds,
         )
@@ -164,6 +167,7 @@ def build_application(settings: Settings) -> Application:
         )
     )
     application.add_handler(CommandHandler("id", id_command))
+    application.add_handler(CommandHandler("grupid", groupid_command))
     application.add_handler(CommandHandler("liste", list_members))
     application.add_handler(CommandHandler("uzat", extend_member))
     application.add_handler(CommandHandler("kaldir", remove_member_command))

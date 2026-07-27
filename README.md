@@ -164,7 +164,7 @@ chmod 600 .env
 ```dotenv
 BOT_TOKEN=123456789:gercek_bot_tokeni
 ADMIN_ID=123456789
-GROUP_ID=-1001234567890
+TARGET_GROUP_ID=-100YENI_GRUP_ID
 MEMBERSHIP_DAYS=30
 TEST_MINUTES=0
 DATABASE_PATH=data/members.db
@@ -362,7 +362,8 @@ docker compose run --rm bot python main.py --check
 ```
 
 `Bot hedef grupta yönetici değil` hatasında botu doğru gruba yönetici
-ekleyin. `GROUP_ID` değeri süper gruplarda genellikle `-100` ile başlar.
+ekleyin. `TARGET_GROUP_ID` değeri süper gruplarda genellikle `-100` ile
+başlar.
 
 `Davet bağlantısı oluşturma yetkisi yok` hatasında kullanıcı davet etme
 iznini açın. `Kullanıcı kaldırma/yasaklama yetkisi yok` hatasında
