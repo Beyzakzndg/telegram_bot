@@ -3,10 +3,11 @@
 ## Proje açıklaması
 
 Bu proje, Telegram grubuna ad-soyad başvurusu alan ve başvuruları yönetici
-onayına sunan production-ready bir üyelik botudur. Onaylanan kullanıcı için
-24 saat geçerli, tek kullanımlık davet bağlantısı oluşturur. Üyelik gruba
-katılım anında başlar; süresi dolan kullanıcı otomatik olarak ban/unban
-yöntemiyle gruptan çıkarılır.
+onayına sunan production-ready bir üyelik botudur. Yönetici onay sırasında
+kayıtlı hedef grubu ve üyelik süresini butondan seçer; bot seçilen grup için
+24 saat geçerli, kişiye özel davet bağlantısı oluşturur. Üyelik gruba katılım
+anında başlar; süreli üyeliği dolan kullanıcı otomatik olarak ban/unban
+yöntemiyle doğru gruptan çıkarılır. Süresiz üyelikler otomatik çıkarılmaz.
 
 Bot tamamen asenkron çalışır. SQLite verileri `data/`, uygulama logları
 `logs/`, yedekler ise `backups/` klasöründe kalıcı olarak tutulur. Docker
@@ -18,8 +19,13 @@ Mevcut özellikler:
 - `/start` ve ad-soyad başvurusu
 - Yöneticiye **Onayla / Reddet** butonları
 - Tek kullanımlık, 24 saatlik davet bağlantısı
-- `TEST_MINUTES` veya `MEMBERSHIP_DAYS` tabanlı üyelik
+- Grup bazlı sabit, yönetici seçimli veya süresiz üyelik politikası
+- Başvuru bazında hazır gün, özel gün ve Türkiye saatinde özel tarih seçimi
 - `/liste`, `/uzat`, `/kaldir`, `/id`, `/yardim`
+- Aynı anda kullanılabilen veritabanı tabanlı çoklu grup yönetimi
+- Sayfalı yönetici grup seçim arayüzü
+- Kayıtlı üyelerle transaction tabanlı profesyonel çekiliş sistemi
+- Süreli/süresiz, katılım tarihi ve önceki kazanan filtreleri
 - Süresi dolan üyeyi otomatik çıkarma
 - UTC veritabanı tarihleri ve Türkiye saati gösterimi
 - Terminal ve `logs/bot.log` logları
@@ -164,7 +170,8 @@ chmod 600 .env
 ```dotenv
 BOT_TOKEN=123456789:gercek_bot_tokeni
 ADMIN_ID=123456789
-TARGET_GROUP_ID=-100YENI_GRUP_ID
+# Yalnızca ilk açılışta geriye uyumluluk için isteğe bağlıdır.
+TARGET_GROUP_ID=-1001234567890
 MEMBERSHIP_DAYS=30
 TEST_MINUTES=0
 DATABASE_PATH=data/members.db
@@ -176,15 +183,103 @@ HEALTHCHECK_INTERVAL_SECONDS=30
 HEALTHCHECK_MAX_AGE_SECONDS=120
 ```
 
-`TEST_MINUTES` sıfırdan büyükse üyelik gün yerine dakika olarak hesaplanır.
-Production ortamında `TEST_MINUTES=0` kullanın.
+`MEMBERSHIP_DAYS`, eski grupların migration varsayılanı ve yeni grupların
+ilk sabit süresi olarak kullanılır. Production ortamında `TEST_MINUTES=0`
+kullanın.
 
-Botu hedef gruba yönetici ekleyip kullanıcı davet etme ve kullanıcıları
+`TARGET_GROUP_ID`, veritabanında hiç kayıtlı grup yoksa ilk açılışta geriye
+uyumluluk için içe aktarılır. Veritabanında herhangi bir grup bulunduğunda
+`.env` değeri yok sayılır; ilk grup `/setgroup` ile kaydedilecekse değişken
+boş bırakılabilir.
+
+Botu hedef gruplara yönetici ekleyip kullanıcı davet etme ve kullanıcıları
 yasaklama izinlerini verin. Kontrol komutu:
 
 ```bash
 docker compose run --rm bot python main.py --check
 ```
+
+## Çoklu grup yönetimi
+
+Bu komutlar yalnızca `.env` içindeki `ADMIN_ID` kullanıcısı tarafından
+çalıştırılabilir. Telegram grubunda yönetici olmak tek başına yeterli
+değildir.
+
+```text
+/setgroup [POLİTİKA] İçinde bulunulan grubu kaydeder veya bilgilerini günceller.
+/setgroup aktif    Grubu kaydeder; aktif seçimin kaldırıldığını bildirir.
+/groups            Grupları, bot yetkilerini ve üyelik politikalarını gösterir.
+/groupduration 30  İçinde bulunulan grubu 30 günlük sabit moda geçirir.
+/groupduration unlimited
+/groupduration admin_select
+/groupduration CHAT_ID 90
+/cekilis           Özel sohbette veya kayıtlı grupta çekiliş sihirbazını başlatır.
+/cekilis 12        12 numaralı çekilişin ayar ve sonucunu gösterir.
+/cekilisler        Çekiliş geçmişini listeler.
+/cekilissil 12     Kaydı ve kazanan geçmişini koruyarak soft-delete yapar.
+/yenidencekilis 12 Aynı ayarlarla yeni bir taslak oluşturur.
+/removegroup 2     Grup kaydını siler; üyelik/davet geçmişini korur.
+/usegroup          Eski aktif grup komutunun kaldırıldığını bildirir.
+/activegroup       Eski aktif grup komutunun kaldırıldığını bildirir.
+```
+
+Yönetici **Onayla** düğmesine bastığında kayıtlı gruplar altışarlı sayfalarla
+gösterilir. Grup seçildikten sonra politika uygun süre ekranı açılır. Sabit
+grupta varsayılan süre tek düğmeyle kullanılabilir veya başvuruya özel süre
+seçilebilir. `admin_select` modunda süre seçimi zorunludur. `unlimited` modunda
+süresiz onayı istenir.
+
+Hazır seçenekler 1, 7, 15, 30, 90, 180 ve 365 gündür. Özel gün girişi
+1–3650 aralığında doğrulanır. Özel tarih `GG.AA.YYYY` biçiminde alınır,
+`Europe/Istanbul` gün sonu olarak yorumlanıp UTC'ye kaydedilir.
+
+Seçilen grup callback sırasında veritabanı ID değeriyle yeniden doğrulanır;
+grup adı veya özel tarih callback verisine yazılmaz. Aynı kullanıcı farklı
+gruplarda bağımsız süreli veya süresiz üyeliklere sahip olabilir. Süre dolumu
+ve manuel çıkarma işlemleri her üyeliğin kayıtlı gerçek `invite_chat_id`
+grubunda çalışır.
+
+## Çekiliş sistemi
+
+Çekiliş komutları yalnızca `.env` içindeki `ADMIN_ID` tarafından
+kullanılabilir. Yeni çekiliş sihirbazı botla özel sohbette veya kayıtlı bir
+grup içinde başlatılır:
+
+```text
+/cekilis
+```
+
+Sihirbaz sırasıyla hedef grubu, kazanan ve yedek sayısını, süreli/süresiz üye
+türlerini, katılım tarihi filtresini, önceki kazanan politikasını ve çekiliş
+adını sorar. Grup listesi altışarlı sayfalanır. Kazanan sayısı için 1, 2, 3,
+5 ve 10 hazır seçenekleriyle 1–100 arası özel sayı desteklenir.
+
+Komut kayıtlı bir grup veya süper grup içinde kullanılırsa hedef grup seçme
+adımı atlanır ve komutun yazıldığı grup otomatik hedef olur. Bot canlı olarak
+gruba mesaj ve inline klavye gönderebildiğini doğrular. Grup içinden
+tamamlanan çekilişin sonucu otomatik olarak aynı grupta yayımlanır; ayrıntılı
+sonuç ayrıca `ADMIN_ID` özel sohbetine gönderilir.
+
+Katılımcı havuzu Telegram API'den üye listesi istemez. Yalnızca
+`memberships` tablosunda:
+
+- seçilen `invite_chat_id` grubuna ait,
+- `status='active'` olan,
+- bitiş tarihi NULL veya henüz dolmamış
+
+kayıtlar kullanılır. Süreli ve süresiz üyeler ayrı ayrı açılıp kapatılabilir.
+Bugün katılanlar, son 30 günde katılanlar ve belirli tarihten önce katılanlar
+filtreleri UTC sınırlarına dönüştürülür.
+
+Seçim `SystemRandom.sample()` ile yapılır. Çekiliş `BEGIN IMMEDIATE`
+transaction içinde `draft → running → finished` olarak yalnızca bir kez
+çalışır. Kazanan/yedek çakışması hem tek örneklem hem de
+`UNIQUE(raffle_id, user_id)` kısıtıyla engellenir. Sıfır katılımcılı çekiliş
+güvenli biçimde iptal edilir ve tekrar çalıştırılamaz.
+
+Tamamlanan sonuç yönetici ekranından `📢 Grupta Paylaş` düğmesiyle seçilen
+gruba gönderilebilir. `/cekilissil` fiziksel kayıt silmez; çekilişi
+`deleted` durumuna geçirerek kazanan geçmişini korur.
 
 ## Docker kurulumu
 
@@ -362,8 +457,7 @@ docker compose run --rm bot python main.py --check
 ```
 
 `Bot hedef grupta yönetici değil` hatasında botu doğru gruba yönetici
-ekleyin. `TARGET_GROUP_ID` değeri süper gruplarda genellikle `-100` ile
-başlar.
+ekleyin. Süper grup chat ID değerleri genellikle `-100` ile başlar.
 
 `Davet bağlantısı oluşturma yetkisi yok` hatasında kullanıcı davet etme
 iznini açın. `Kullanıcı kaldırma/yasaklama yetkisi yok` hatasında
@@ -412,16 +506,25 @@ telegram-bot/
 ├── database.py
 ├── deploy.sh
 ├── docker-compose.yml
+├── group_management.py
 ├── handlers.py
 ├── healthcheck.py
 ├── jobs.py
 ├── logs/
 │   └── bot.log
 ├── main.py
+├── raffle.py
 ├── requirements.txt
 ├── startup.py
 ├── telegram-bot.service
 ├── tests/
-│   └── test_database.py
+│   ├── test_admin.py
+│   ├── test_config.py
+│   ├── test_database.py
+│   ├── test_group_management.py
+│   ├── test_handlers.py
+│   ├── test_jobs.py
+│   ├── test_raffle.py
+│   └── test_startup.py
 └── utils.py
 ```

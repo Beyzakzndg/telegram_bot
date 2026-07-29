@@ -21,14 +21,26 @@ from telegram.ext import (
 )
 
 from admin import (
+    CUSTOM_DURATION_INPUT,
     admin_help,
     application_action,
+    cancel_custom_duration_input,
     extend_member,
     list_members,
+    receive_custom_duration_input,
     remove_member_command,
+    start_custom_duration_input,
 )
 from config import ConfigurationError, Settings
 from database import Database
+from group_management import (
+    active_group_command,
+    group_duration_command,
+    groups_command,
+    remove_group_command,
+    set_group_command,
+    use_group_command,
+)
 from handlers import (
     FULL_NAME,
     cancel,
@@ -39,6 +51,33 @@ from handlers import (
     track_group_membership,
 )
 from jobs import check_expired_members, update_healthcheck
+from raffle import (
+    RAFFLE_BEFORE_DATE,
+    RAFFLE_CUSTOM_WINNER_COUNT,
+    RAFFLE_DATE_FILTER,
+    RAFFLE_GROUP,
+    RAFFLE_MEMBER_TYPES,
+    RAFFLE_PREVIOUS_WINNERS,
+    RAFFLE_RESERVE_COUNT,
+    RAFFLE_TITLE,
+    RAFFLE_WINNER_COUNT,
+    delete_raffle_command,
+    invalid_raffle_callback,
+    raffle_action_callback,
+    raffle_before_date_input,
+    raffle_cancel,
+    raffle_custom_winner_input,
+    raffle_date_filter_callback,
+    raffle_group_callback,
+    raffle_member_type_callback,
+    raffle_previous_winner_callback,
+    raffle_reserve_callback,
+    raffle_start,
+    raffle_title_input,
+    raffle_winner_callback,
+    raffles_command,
+    rerun_raffle_command,
+)
 from startup import StartupValidationError, validate_startup
 from utils import (
     LOGGER_NAME,
@@ -66,6 +105,16 @@ async def post_init(application: Application) -> None:
                 BotCommand("start", "Başvuru başlat"),
                 BotCommand("id", "Telegram kimliklerini göster"),
                 BotCommand("grupid", "Grup kimliğini göster"),
+                BotCommand("setgroup", "Bulunulan grubu kaydet"),
+                BotCommand("groups", "Kayıtlı grupları listele"),
+                BotCommand("groupduration", "Grup üyelik süresini ayarla"),
+                BotCommand("cekilis", "Yeni çekiliş oluştur veya göster"),
+                BotCommand("cekilisler", "Çekiliş geçmişini listele"),
+                BotCommand("cekilissil", "Çekilişi geçmişi koruyarak sil"),
+                BotCommand("yenidencekilis", "Aynı ayarlarla yeniden oluştur"),
+                BotCommand("usegroup", "Eski aktif grup komutu"),
+                BotCommand("removegroup", "Grup kaydını kaldır"),
+                BotCommand("activegroup", "Aktif grup değişikliği hakkında bilgi"),
                 BotCommand("liste", "Aktif üyeleri listele"),
                 BotCommand("uzat", "Üyeliği gün olarak uzat"),
                 BotCommand("kaldir", "Kullanıcıyı gruptan çıkar"),
@@ -91,10 +140,11 @@ async def post_init(application: Application) -> None:
             job_kwargs={"max_instances": 1, "coalesce": True},
         )
         await write_health_status(settings.healthcheck_path, "healthy")
+        registered_group_count = await database.count_telegram_groups()
         logger.info(
-            "Bot başlatıldı | target_group_id=%s membership_duration=%s "
+            "Bot başlatıldı | registered_groups=%s membership_duration=%s "
             "check_interval=%ss",
-            settings.target_group_id,
+            registered_group_count,
             settings.membership_duration_text(),
             settings.expiration_check_seconds,
         )
@@ -166,8 +216,102 @@ def build_application(settings: Settings) -> Application:
             allow_reentry=True,
         )
     )
+    application.add_handler(
+        ConversationHandler(
+            entry_points=[CommandHandler("cekilis", raffle_start)],
+            states={
+                RAFFLE_GROUP: [
+                    CallbackQueryHandler(
+                        raffle_group_callback,
+                        pattern=r"^(?:rw:(?:g|gp):\d+|rw:x)$",
+                    )
+                ],
+                RAFFLE_WINNER_COUNT: [
+                    CallbackQueryHandler(
+                        raffle_winner_callback,
+                        pattern=r"^(?:rw:w:(?:1|2|3|5|10|c)|rw:x)$",
+                    )
+                ],
+                RAFFLE_CUSTOM_WINNER_COUNT: [
+                    MessageHandler(
+                        filters.TEXT & ~filters.COMMAND,
+                        raffle_custom_winner_input,
+                    )
+                ],
+                RAFFLE_RESERVE_COUNT: [
+                    CallbackQueryHandler(
+                        raffle_reserve_callback,
+                        pattern=r"^(?:rw:r:(?:0|1|2|3|5)|rw:x)$",
+                    )
+                ],
+                RAFFLE_MEMBER_TYPES: [
+                    CallbackQueryHandler(
+                        raffle_member_type_callback,
+                        pattern=r"^(?:rw:t:(?:t|u|a|n)|rw:x)$",
+                    )
+                ],
+                RAFFLE_DATE_FILTER: [
+                    CallbackQueryHandler(
+                        raffle_date_filter_callback,
+                        pattern=(r"^(?:rw:f:(?:valid|today|last30|before)|rw:x)$"),
+                    )
+                ],
+                RAFFLE_BEFORE_DATE: [
+                    MessageHandler(
+                        filters.TEXT & ~filters.COMMAND,
+                        raffle_before_date_input,
+                    )
+                ],
+                RAFFLE_PREVIOUS_WINNERS: [
+                    CallbackQueryHandler(
+                        raffle_previous_winner_callback,
+                        pattern=r"^(?:rw:p:(?:0|1)|rw:x)$",
+                    )
+                ],
+                RAFFLE_TITLE: [
+                    MessageHandler(
+                        filters.TEXT & ~filters.COMMAND,
+                        raffle_title_input,
+                    )
+                ],
+            },
+            fallbacks=[CommandHandler("iptal", raffle_cancel)],
+            allow_reentry=True,
+        )
+    )
+    application.add_handler(
+        ConversationHandler(
+            entry_points=[
+                CallbackQueryHandler(
+                    start_custom_duration_input,
+                    pattern=r"^du:\d+:\d+:(?:custom|days)$",
+                )
+            ],
+            states={
+                CUSTOM_DURATION_INPUT: [
+                    MessageHandler(
+                        filters.TEXT & ~filters.COMMAND,
+                        receive_custom_duration_input,
+                    )
+                ]
+            },
+            fallbacks=[
+                CommandHandler("iptal", cancel_custom_duration_input),
+            ],
+            allow_reentry=True,
+        )
+    )
     application.add_handler(CommandHandler("id", id_command))
     application.add_handler(CommandHandler("grupid", groupid_command))
+    application.add_handler(CommandHandler("setgroup", set_group_command))
+    application.add_handler(CommandHandler("groups", groups_command))
+    application.add_handler(CommandHandler("groupduration", group_duration_command))
+    application.add_handler(CommandHandler("cekilisler", raffles_command))
+    application.add_handler(CommandHandler("cekilissil", delete_raffle_command))
+    application.add_handler(CommandHandler("yenidencekilis", rerun_raffle_command))
+    application.add_handler(CommandHandler("usegroup", use_group_command))
+    application.add_handler(CommandHandler("removegroup", remove_group_command))
+    application.add_handler(CommandHandler("activegroup", active_group_command))
     application.add_handler(CommandHandler("liste", list_members))
     application.add_handler(CommandHandler("uzat", extend_member))
     application.add_handler(CommandHandler("kaldir", remove_member_command))
@@ -175,7 +319,23 @@ def build_application(settings: Settings) -> Application:
     application.add_handler(
         CallbackQueryHandler(
             application_action,
-            pattern=r"^(approve|reject):\d+$",
+            pattern=(
+                r"^(?:(?:approve|reject|ap|rj|bk|gb|cx):\d+|"
+                r"(?:ag|pg):\d+:\d+|"
+                r"du:\d+:\d+:(?:def|inf|\d+))$"
+            ),
+        )
+    )
+    application.add_handler(
+        CallbackQueryHandler(
+            raffle_action_callback,
+            pattern=r"^(?:rr|rc|rs):\d+$",
+        )
+    )
+    application.add_handler(
+        CallbackQueryHandler(
+            invalid_raffle_callback,
+            pattern=r"^rw:",
         )
     )
     application.add_handler(

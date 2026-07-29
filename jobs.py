@@ -48,10 +48,6 @@ async def check_expired_members(
     """Süresi dolan üyeleri çıkarır ve iki tarafı bilgilendirir."""
     try:
         settings, database = _dependencies(context)
-        if settings.target_group_id == 0:
-            logger.error("Süre kontrolü atlandı: TARGET_GROUP_ID yapılandırılmamış.")
-            return
-
         now = utc_now()
         recovered_count = await database.recover_expiring_members(now)
         if recovered_count:
@@ -65,23 +61,56 @@ async def check_expired_members(
             len(expired_members),
         )
         for member in expired_members:
+            membership_id = int(member["id"])
             user_id = int(member["user_id"])
+            invite_chat_id = member.get("invite_chat_id")
+            if invite_chat_id is None:
+                await database.set_membership_status_by_id(
+                    membership_id,
+                    "active",
+                    utc_now(),
+                    None,
+                )
+                logger.error(
+                    "Süresi dolan üyelikte grup kimliği yok; yanlış gruptan "
+                    "çıkarma yapılmadı | user_id=%s",
+                    user_id,
+                )
+                try:
+                    await context.bot.send_message(
+                        chat_id=settings.admin_id,
+                        text=(
+                            "⚠️ Süresi dolan kullanıcı çıkarılamadı\n\n"
+                            f"👤 Ad Soyad: {member['full_name']}\n"
+                            f"🆔 Telegram ID: {user_id}\n"
+                            "Ayrıntı: Üyelik kaydında grup kimliği bulunmuyor."
+                        ),
+                    )
+                except TelegramError:
+                    logger.exception(
+                        "Eksik grup kimliği yöneticiye bildirilemedi | user_id=%s",
+                        user_id,
+                    )
+                continue
+
+            membership_chat_id = int(invite_chat_id)
             removed, detail = await remove_user_from_group(
                 context.bot,
-                settings.target_group_id,
+                membership_chat_id,
                 user_id,
             )
             if not removed:
-                await database.set_membership_status(
-                    user_id,
+                await database.set_membership_status_by_id(
+                    membership_id,
                     "active",
                     utc_now(),
                     None,
                 )
                 logger.error(
                     "Süresi dolan kullanıcı çıkarılamadı; sonraki kontrolde "
-                    "yeniden denenecek | user_id=%s detail=%s",
+                    "yeniden denenecek | user_id=%s chat_id=%s detail=%s",
                     user_id,
+                    membership_chat_id,
                     detail,
                 )
                 try:
@@ -91,6 +120,7 @@ async def check_expired_members(
                             "⚠️ Süresi dolan kullanıcı çıkarılamadı\n\n"
                             f"👤 Ad Soyad: {member['full_name']}\n"
                             f"🆔 Telegram ID: {user_id}\n"
+                            f"🏷 Grup ID: {membership_chat_id}\n"
                             f"Ayrıntı: {detail}"
                         ),
                     )
@@ -101,13 +131,17 @@ async def check_expired_members(
                     )
                 continue
 
-            await database.set_membership_status(
-                user_id,
+            await database.set_membership_status_by_id(
+                membership_id,
                 "expired",
                 utc_now(),
                 "membership_expired",
             )
-            logger.debug("Kullanıcı çıkarıldı | user_id=%s", user_id)
+            logger.debug(
+                "Kullanıcı çıkarıldı | user_id=%s chat_id=%s",
+                user_id,
+                membership_chat_id,
+            )
 
             try:
                 await context.bot.send_message(

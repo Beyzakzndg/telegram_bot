@@ -21,6 +21,7 @@ def _read_int(
     name: str,
     *,
     minimum: int | None = None,
+    maximum: int | None = None,
     nonzero: bool = False,
 ) -> int:
     """Bir ortam değişkenini doğrulanmış tam sayı olarak döndürür."""
@@ -35,6 +36,8 @@ def _read_int(
 
     if minimum is not None and value < minimum:
         raise ConfigurationError(f"{name} en az {minimum} olmalıdır.")
+    if maximum is not None and value > maximum:
+        raise ConfigurationError(f"{name} en fazla {maximum} olmalıdır.")
     if nonzero and value == 0:
         raise ConfigurationError(f"{name} sıfır olamaz.")
     return value
@@ -55,7 +58,7 @@ class Settings:
 
     bot_token: str
     admin_id: int
-    target_group_id: int
+    target_group_id: int | None
     membership_days: int
     test_minutes: int
     database_path: Path
@@ -74,7 +77,11 @@ class Settings:
         if not bot_token:
             raise ConfigurationError("BOT_TOKEN .env dosyasında tanımlanmalıdır.")
 
-        membership_days = _read_int("MEMBERSHIP_DAYS", minimum=1)
+        membership_days = _read_int(
+            "MEMBERSHIP_DAYS",
+            minimum=1,
+            maximum=3650,
+        )
         test_minutes_raw = os.getenv("TEST_MINUTES", "0").strip()
         try:
             test_minutes = int(test_minutes_raw)
@@ -117,22 +124,22 @@ class Settings:
         except Exception as exc:
             raise ConfigurationError(f"TIMEZONE geçersiz: {timezone_name}") from exc
 
-        target_group_id_raw = os.getenv("TARGET_GROUP_ID")
-        if target_group_id_raw is None or not target_group_id_raw.strip():
-            raise ConfigurationError("TARGET_GROUP_ID .env dosyasında tanımlanmalıdır.")
-        try:
-            TARGET_GROUP_ID = int(target_group_id_raw)
-        except ValueError as exc:
-            raise ConfigurationError(
-                "TARGET_GROUP_ID geçerli bir tam sayı olmalıdır."
-            ) from exc
-        if TARGET_GROUP_ID == 0:
-            raise ConfigurationError("TARGET_GROUP_ID sıfır olamaz.")
+        target_group_id_raw = os.getenv("TARGET_GROUP_ID", "").strip()
+        target_group_id: int | None = None
+        if target_group_id_raw:
+            try:
+                target_group_id = int(target_group_id_raw)
+            except ValueError as exc:
+                raise ConfigurationError(
+                    "TARGET_GROUP_ID geçerli bir tam sayı olmalıdır."
+                ) from exc
+            if target_group_id == 0:
+                raise ConfigurationError("TARGET_GROUP_ID sıfır olamaz.")
 
         return cls(
             bot_token=bot_token,
             admin_id=_read_int("ADMIN_ID", minimum=1),
-            target_group_id=TARGET_GROUP_ID,
+            target_group_id=target_group_id,
             membership_days=membership_days,
             test_minutes=test_minutes,
             database_path=_read_path("DATABASE_PATH", "data/members.db"),

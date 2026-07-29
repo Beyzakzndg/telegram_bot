@@ -3,22 +3,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import Final
 
-from telegram import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    Update,
-)
+from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes, ConversationHandler
 
+from admin import application_review_keyboard, application_review_text
 from config import Settings
 from database import Database
 from utils import (
     LOGGER_NAME,
-    calculate_membership_end,
-    display_username,
     format_datetime,
     utc_now,
 )
@@ -113,34 +109,18 @@ async def receive_full_name(
             created_at=now,
         )
 
-        buttons = InlineKeyboardMarkup(
-            [
-                [
-                    InlineKeyboardButton(
-                        "✅ Onayla",
-                        callback_data=f"approve:{user.id}",
-                    ),
-                    InlineKeyboardButton(
-                        "❌ Reddet",
-                        callback_data=f"reject:{user.id}",
-                    ),
-                ]
-            ]
-        )
+        application = {
+            "user_id": user.id,
+            "full_name": full_name,
+            "username": user.username,
+        }
         admin_notified = False
         try:
             logger.debug("Yöneticiye gönderiliyor | user_id=%s", user.id)
             await context.bot.send_message(
                 chat_id=settings.admin_id,
-                text=(
-                    "📥 Yeni grup başvurusu\n\n"
-                    f"👤 Ad Soyad: {full_name}\n"
-                    f"🔗 Kullanıcı adı: {display_username(user.username)}\n"
-                    f"🆔 Telegram ID: {user.id}\n"
-                    f"⏳ Üyelik süresi: "
-                    f"{settings.membership_duration_text()}"
-                ),
-                reply_markup=buttons,
+                text=application_review_text(application),
+                reply_markup=application_review_keyboard(user.id),
             )
             admin_notified = True
             logger.debug("Yöneticiye gönderildi | user_id=%s", user.id)
@@ -219,15 +199,11 @@ async def groupid_command(
 
         chat = update.effective_chat
         if chat.type not in {"group", "supergroup"}:
-            await update.message.reply_text(
-                "Bu komutu grup içinde kullanmalısınız."
-            )
+            await update.message.reply_text("Bu komutu grup içinde kullanmalısınız.")
             return
 
         await update.message.reply_text(
-            f"Grup adı: {chat.title}\n"
-            f"Chat ID: {chat.id}\n"
-            f"Tür: {chat.type}"
+            f"Grup adı: {chat.title}\nChat ID: {chat.id}\nTür: {chat.type}"
         )
     except Exception:
         logger.exception("/grupid komutu işlenirken hata oluştu.")
@@ -242,8 +218,6 @@ async def track_group_membership(
         if update.chat_member is None:
             return
         settings, database = _dependencies(context)
-        if update.chat_member.chat.id != settings.target_group_id:
-            return
 
         was_member = _is_chat_member(update.chat_member.old_chat_member)
         is_member = _is_chat_member(update.chat_member.new_chat_member)
@@ -251,11 +225,13 @@ async def track_group_membership(
             return
 
         user = update.chat_member.new_chat_member.user
-        membership = await database.get_membership(user.id)
+        event_chat_id = update.chat_member.chat.id
+        membership = await database.get_membership(user.id, event_chat_id)
         if membership is None or membership["status"] != "pending_join":
             logger.warning(
-                "Üyelik kaydı olmayan kullanıcı gruba katıldı | user_id=%s",
+                "Üyelik kaydı olmayan kullanıcı gruba katıldı | user_id=%s chat_id=%s",
                 user.id,
+                event_chat_id,
             )
             return
 
@@ -272,9 +248,16 @@ async def track_group_membership(
             )
 
         joined_at = utc_now()
-        end_date = calculate_membership_end(joined_at, settings)
+        duration_days = membership.get("duration_days")
+        if duration_days is not None:
+            end_date: datetime | None = joined_at + timedelta(days=int(duration_days))
+        elif membership.get("end_date") is not None:
+            end_date = datetime.fromisoformat(str(membership["end_date"]))
+        else:
+            end_date = None
         activated = await database.activate_membership(
             user.id,
+            event_chat_id,
             joined_at,
             end_date,
         )
@@ -285,15 +268,19 @@ async def track_group_membership(
         logger.debug(
             "Üyelik kaydedildi | user_id=%s end_date=%s",
             user.id,
-            end_date.isoformat(),
+            end_date.isoformat() if end_date else None,
+        )
+        membership_end_text = (
+            format_datetime(end_date, settings.timezone)
+            if end_date is not None
+            else "Süresiz"
         )
         try:
             await context.bot.send_message(
                 chat_id=user.id,
                 text=(
                     "Gruba katılımın doğrulandı. ✅\n\n"
-                    f"Üyelik bitişin: "
-                    f"{format_datetime(end_date, settings.timezone)}"
+                    f"Üyelik bitişin: {membership_end_text}"
                 ),
             )
         except TelegramError:
@@ -308,8 +295,8 @@ async def track_group_membership(
                     "✅ Kullanıcı gruba katıldı\n\n"
                     f"👤 Ad Soyad: {membership['full_name']}\n"
                     f"🆔 Telegram ID: {user.id}\n"
-                    f"📅 Üyelik bitişi: "
-                    f"{format_datetime(end_date, settings.timezone)}"
+                    f"🏷 Grup ID: {event_chat_id}\n"
+                    f"📅 Üyelik bitişi: {membership_end_text}"
                 ),
             )
         except TelegramError:
